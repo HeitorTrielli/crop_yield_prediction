@@ -484,6 +484,19 @@ def resolve_muni_npy(
     return None
 
 
+def verify_talhoes(talhoes_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    for col in ("talhao_id", "geo_cod", "geometry"):
+        if col not in talhoes_gdf.columns:
+            raise ValueError(f"Missing column {col!r} in talhões GeoDataFrame")
+
+    if "talhao_key" not in talhoes_gdf.columns:
+        talhoes_gdf["talhao_key"] = (
+            talhoes_gdf["talhao_id"].astype(str) + "_" + talhoes_gdf["geo_cod"].astype(str)
+        )
+
+    return talhoes_gdf
+
+
 def load_talhoes(talhoes_path: Path, layer: str) -> gpd.GeoDataFrame:
     """Load talhão polygons from GeoPackage or GeoJSON (benchmark shapes)."""
     if not talhoes_path.is_file():
@@ -494,16 +507,7 @@ def load_talhoes(talhoes_path: Path, layer: str) -> gpd.GeoDataFrame:
     else:
         gdf = gpd.read_file(talhoes_path, layer=layer)
 
-    for col in ("talhao_id", "geo_cod", "geometry"):
-        if col not in gdf.columns:
-            raise ValueError(f"{talhoes_path.name} missing column {col!r}")
-
-    if "talhao_key" not in gdf.columns:
-        gdf["talhao_key"] = (
-            gdf["talhao_id"].astype(str) + "_" + gdf["geo_cod"].astype(str)
-        )
-
-    return gdf
+    return verify_talhoes(gdf)
 
 
 def harvest_year_from_year_range(year_range: str) -> int:
@@ -748,7 +752,8 @@ def run_talhao_predictions(
     datapath: Path,
     tiffpath: Path,
     year_range: str,
-    talhoes_path: Path,
+    talhoes_gdf: gpd.GeoDataFrame | None = None,
+    talhoes_path: Path | None = None,
     talhoes_layer: str = "talhoes_baseline",
     baseline_csv: Path | None = None,
     output_csv: Path | None = None,
@@ -788,9 +793,15 @@ def run_talhao_predictions(
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    if verbose:
-        print(f"Loading talhões from {talhoes_path} (layer={talhoes_layer})...")
-    talhoes = load_talhoes(talhoes_path, talhoes_layer)
+    if talhoes_gdf is not None:
+        talhoes = verify_talhoes(talhoes_gdf.copy())
+    elif talhoes_path is not None and talhoes_path.is_file():
+        if verbose:
+            print(f"Loading talhões from {talhoes_path} (layer={talhoes_layer})...")
+        talhoes = load_talhoes(talhoes_path, talhoes_layer)
+    else:
+        raise ValueError("Either talhoes_gdf or talhoes_path must be provided")
+
     if verbose:
         print(f"  {len(talhoes)} talhões")
 
@@ -966,7 +977,7 @@ def run_talhao_predictions(
             )
             rec = {
                 "talhao_key": row["talhao_key"],
-                "talhao_id": int(row["talhao_id"]),
+                "talhao_id": row["talhao_id"],
                 "geo_cod": int(row["geo_cod"]),
                 "nome_municipio": row.get("nome_municipio"),
                 "fid_mask": row.get("fid_mask"),
